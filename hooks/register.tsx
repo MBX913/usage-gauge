@@ -70,9 +70,10 @@ export const register: Register = on => {
     return r
   })
 
-  on('command.run', { name: 'gauge' }, async ($, e, next) => {
+  on('command.run', { command: 'gauge' }, async ($, e, next) => {
     const u = await $.session.usage()
-    const rows = u.rateLimits.map(
+    const all = u.rateLimits.length > 0 ? u.rateLimits : cached
+    const rows = all.map(
       r => `${r.kind}: ${r.percentUsed}%${r.resetsAt ? ` (resets ${r.resetsAt})` : ''}`,
     )
     return { text: rows.length ? rows.join('\n') : 'No usage data reported yet (subscription plans only).' }
