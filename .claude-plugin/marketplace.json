@@ -2,6 +2,6 @@
   "name": "usage-gauge",
   "owner": { "name": "MBX913" },
   "plugins": [
-    { "name": "usage-gauge", "source": "./", "description": "5-hour and 7-day plan usage bars above the prompt, in the style of the context gauge" }
+    { "name": "usage-gauge", "source": "./", "description": "5-hour and 7-day plan usage and prompt-cache countdown in the status line" }
   ]
 }

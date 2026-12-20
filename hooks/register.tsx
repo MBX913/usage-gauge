@@ -1,4 +1,4 @@
-import { atom, read, update } from 'claude-code'
+import { atom, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Limit } from '../types'
@@ -13,17 +13,61 @@ function pick(all: readonly Limit[]): Limit[] {
     .map(r => ({ kind: r.kind, percentUsed: r.percentUsed, resetsAt: r.resetsAt }))
 }
 
+const TTL_MS = 3600 * 1000
+
+// One status-line string: plan usage, then the prompt-cache countdown.
+function statusText(items: readonly Limit[], lastAt: number | null, now: number): string {
+  const pct = (k: string) => {
+    const r = items.find(i => i.kind === k)
+    return r ? `${Math.round(r.percentUsed)}%` : '--'
+  }
+  const parts = [`5h ${pct('five_hour')}`, `7d ${pct('seven_day')}`]
+  if (lastAt !== null) {
+    const left = Math.round((lastAt + TTL_MS - now) / 1000)
+    parts.push(
+      left <= 0
+        ? 'cold'
+        : left >= 60 ? `${Math.floor(left / 60)}m` : `${left}s`,
+    )
+  }
+  return parts.join(' | ')
+}
+
 export const register: Register = on => {
+  let lastAt: number | null = null
+  let isTicking = false
+  let cached: Limit[] = []
+
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'gauge', description: 'Show 5-hour and 7-day plan usage' })
     const u = await $.session.usage()
-    await update($, limits, () => pick(u.rateLimits))
+    cached = pick(u.rateLimits)
+    await update($, limits, () => cached)
+    $.ui.status(statusText(cached, lastAt, await $.clock.now()))
+    if (!isTicking) {
+      isTicking = true
+      $.clock.every(30_000, async () => {
+        $.ui.status(statusText(cached, lastAt, await $.clock.now()))
+      })
+    }
     return next(e)
   })
 
   on('session.measure', async ($, e, next) => {
-    await update($, limits, () => pick(e.rateLimits))
+    cached = pick(e.rateLimits)
+    await update($, limits, () => cached)
+    $.ui.status(statusText(cached, lastAt, await $.clock.now()))
     return next(e)
+  })
+
+  // The prompt cache restarts its hour on every main-thread response.
+  on('turn.step', async function* ($, e, next) {
+    const r = yield* next(e)
+    if (e.agentId === undefined && r.usage) {
+      lastAt = await $.clock.now()
+      $.ui.status(statusText(cached, lastAt, lastAt))
+    }
+    return r
   })
 
   on('command.run', { name: 'gauge' }, async ($, e, next) => {
@@ -32,30 +76,5 @@ export const register: Register = on => {
       r => `${r.kind}: ${r.percentUsed}%${r.resetsAt ? ` (resets ${r.resetsAt})` : ''}`,
     )
     return { text: rows.length ? rows.join('\n') : 'No usage data reported yet (subscription plans only).' }
-  })
-
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const items = await read($, limits)
-    const { Box, Text } = $.ui.resolve(e)
-    const row = (k: string, label: string) => {
-      const r = items.find(i => i.kind === k)
-      const p = r ? Math.min(100, Math.max(0, Math.round(r.percentUsed))) : 0
-      return (
-        <Box key={k} gap="sm" alignItems="center">
-          <Text dimColor>{label}</Text>
-          <Box width={12} height={0.3} backgroundColor="promptBorder">
-            <Box width={`${p}%`} height={0.3} backgroundColor="claude" />
-          </Box>
-          <Text dimColor>{r ? `${p}%` : '--'}</Text>
-        </Box>
-      )
-    }
-
-    return (
-      <Box gap="md">
-        {row('five_hour', '5h')}
-        {row('seven_day', '7d')}
-      </Box>
-    )
   })
 }
